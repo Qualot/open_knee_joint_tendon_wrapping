@@ -1,6 +1,6 @@
 import csv
 import time
-from typing import Dict, List, Optional
+from typing import Dict, List, Optional, Sequence
 import numpy as np
 
 from models import CylinderBoxObstacleModel, KneeJointModel, TendonSceneModel
@@ -11,6 +11,34 @@ from solvers import (
     split_with_remainder_at_end,
 )
 from viz import TendonAnimator
+
+
+def interpolate_knee_trajectory(
+    keyframes: Sequence[tuple[float, float, float]], sample_dt: float
+) -> tuple[List[float], List[Dict[str, float]]]:
+    """Sample (time [s], alpha [rad], phi [rad]) keyframes linearly."""
+    frames = np.asarray(keyframes, dtype=float)
+    if frames.ndim != 2 or frames.shape[1] != 3 or len(frames) < 2:
+        raise ValueError("keyframes must contain at least two (time, alpha, phi) rows")
+    if not np.all(np.isfinite(frames)):
+        raise ValueError("keyframes must contain only finite values")
+    if not np.isfinite(sample_dt) or sample_dt <= 0:
+        raise ValueError("sample_dt must be finite and positive")
+    if np.any(np.diff(frames[:, 0]) <= 0):
+        raise ValueError("keyframe times must be strictly increasing")
+
+    times = [float(frames[0, 0])]
+    for start, end in zip(frames[:-1, 0], frames[1:, 0]):
+        steps = int(np.ceil((end - start) / sample_dt))
+        times.extend(np.linspace(start, end, steps + 1)[1:].tolist())
+
+    alphas = np.interp(times, frames[:, 0], frames[:, 1])
+    phis = np.interp(times, frames[:, 0], frames[:, 2])
+    states = [
+        {"alpha": float(alpha), "phi": float(phi)}
+        for alpha, phi in zip(alphas, phis)
+    ]
+    return times, states
 
 
 def run_tendon_simulation(
@@ -25,8 +53,19 @@ def run_tendon_simulation(
     sleep_dt: float = 0.015,
     show_initial_curve: bool = False, 
     csv_path: Optional[str] = None,  
+    sample_times: Optional[Sequence[float]] = None,
 ):
-    """Run single-step or multi-step animated tendon wrapping simulation."""
+    """Run an animation, optionally scheduling states at sample_times in seconds."""
+    if sample_times is not None:
+        times = np.asarray(sample_times, dtype=float)
+        if (
+            times.ndim != 1
+            or len(times) != len(state_sequence)
+            or len(times) == 0
+            or not np.all(np.isfinite(times))
+            or np.any(np.diff(times) <= 0)
+        ):
+            raise ValueError("sample_times must be finite, strictly increasing and match state_sequence")
     if len(state_sequence) == 0:
         state_sequence = [{}]
 
@@ -70,11 +109,15 @@ def run_tendon_simulation(
     if csv_path is not None:
         csv_rows = []
         header = ["i", "alpha", "beta", "theta", "phi", "straight", "curved"]
+        if sample_times is not None:
+            header.insert(1, "time")
         print(",".join(header))
     else:
         print(f"[{backend.upper()}] Starting simulation ({len(state_sequence)} steps)...")
 
 
+    playback_start = None
+    missed_deadlines = 0
     for step_idx, state_kwargs in enumerate(state_sequence):
         model.set_state(**state_kwargs)
         solver.update_poses()
@@ -105,8 +148,21 @@ def run_tendon_simulation(
         # CSV output
         if csv_path is not None:  
             row = [step_idx, alpha, beta, theta, phi, res["straight"], res["curved"]]
+            if sample_times is not None:
+                row.insert(1, sample_times[step_idx])
             csv_rows.append(row)
             print(",".join(map(str, row)))
+
+        if sample_times is not None:
+            if playback_start is None:
+                playback_start = time.perf_counter()
+            else:
+                deadline = playback_start + sample_times[step_idx] - sample_times[0]
+                remaining = deadline - time.perf_counter()
+                if remaining > 0:
+                    time.sleep(remaining)
+                else:
+                    missed_deadlines += 1
 
         animator.update(
             tendon_points=res["points"],
@@ -115,8 +171,11 @@ def run_tendon_simulation(
             waypoint_size=waypoint_size,
         )
 
-        if len(state_sequence) > 1 and sleep_dt > 0.0:
+        if sample_times is None and len(state_sequence) > 1 and sleep_dt > 0.0:
             time.sleep(sleep_dt)
+
+    if missed_deadlines:
+        print(f"Warning: {missed_deadlines} trajectory frames missed their playback deadlines.")
 
     if csv_path is not None:
         with open(csv_path, "w", newline="") as f:
@@ -142,15 +201,20 @@ def run_tendon_simulation(
 
 
 if __name__ == "__main__":
-    # --- Example A: Knee Joint Model (100-step sweep with Numba or NumPy) ---
+    # --- Example A: Knee Joint Model trajectory (time in seconds, angles in radians) ---
     knee_model = KneeJointModel(urdf_dir="./urdf")
-    alphas = np.linspace(np.pi / 4.0, np.pi / 10.0, 10)
-    phis = np.linspace(np.pi / 4.0, -np.pi / 4.0, 10)
-    knee_states = [
-        {"alpha": float(a), "phi": float(p)}
-        for a in alphas
-        for p in phis
+    keyframes = [
+        (0.0, np.pi / 4.0, 0.0),
+        (10.0, np.pi / 4.0, 0.0),
+        (20.0, np.pi / 32.0, 0.0),
+        (25.0, np.pi / 10.0, 0.0),
+        (35.0, np.pi / 10.0, -np.pi / 4.0),
+        (45.0, np.pi / 10.0, np.pi / 4.0),
+        (55.0, np.pi / 10.0, 0.0),
+        (60.0, np.pi / 4.0, 0.0),
+        (70.0, np.pi / 4.0, 0.0),
     ]
+    knee_times, knee_states = interpolate_knee_trajectory(keyframes, sample_dt=0.05)
 
     run_tendon_simulation(
         model=knee_model,
@@ -160,7 +224,7 @@ if __name__ == "__main__":
         smooth_union_k=0.006,
         camera_pos=(0.25, 0.25, 0.20),
         waypoint_size=0.004, 
-        sleep_dt=0.0,
+        sample_times=knee_times,
         csv_path="tendon_length.csv",  # None if unnecessary
     )
 

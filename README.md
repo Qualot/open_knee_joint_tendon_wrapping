@@ -9,6 +9,21 @@ Qi An, Atsushi Yamashita, and Tim C. Lueth.
 *Bioinspiration & Biomimetics*, vol. 21, no. 5, 2026.  
 https://doi.org/10.1088/1748-3190/aeb0ea
 
+## Knee trajectory
+
+Edit the `keyframes` in `run_simulation.py` to specify `(time, alpha, phi)`.
+Times are in seconds and angles are in radians. Times must be strictly
+increasing. `interpolate_knee_trajectory(keyframes, sample_dt=0.05)` linearly
+interpolates both angles, includes every keyframe, and keeps the sampling
+interval at or below `sample_dt`. The first keyframe is displayed at playback
+start, regardless of its time value.
+
+Pass the returned times and states as `sample_times` and `state_sequence` to
+`run_tendon_simulation` for real-time playback. Computation is included in the
+timing; if it takes too long, frames run late and a warning is printed. The
+CSV includes a `time` column in this mode. Without `sample_times`, the existing
+state-sequence and `sleep_dt` behavior is unchanged.
+
 
 ## Acknowledgements
 The calculation utilizes the algorithm of Lloyd et al (2021). 
