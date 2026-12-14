@@ -81,8 +81,8 @@ class TendonAnimator:
             self.viewer._server.scene.add_point_cloud(
                 name="/waypoints",
                 points=np.asarray(waypoints, dtype=np.float32),
-                colors=(0, 220, 100),
-                point_size=waypoint_size,
+                colors=(200, 100, 0),
+                point_size=waypoint_size * 0.4,
             )
 
     def wait_until_close(self) -> None:

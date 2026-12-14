@@ -36,7 +36,7 @@ class KneeJointModel(TendonSceneModel):
 
         # Attach tibia mesh with SDF
         self.tibia_link = skrobot.model.MeshLink(f"{urdf_dir}/tibia_sdf.stl", with_sdf=True)
-        self.tibia_link.set_color([0.75, 0.75, 0.75, 0.5])
+        self.tibia_link.set_color([0.25, 0.25, 0.25, 0.5])
         self.tibia_link.translate((0.0, 0.0, 0.016))
         self.robot_fk.tibia.assoc(self.tibia_link, relative_coords="local")
 
